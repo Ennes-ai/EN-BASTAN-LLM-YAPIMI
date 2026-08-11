@@ -1,0 +1,43 @@
+﻿# Virtual environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment / secrets
+.env
+*.key
+
+# Model checkpoints & büyük dosyalar (LLM projeleri için)
+*.pt
+*.pth
+*.bin
+*.safetensors
+checkpoints/
+models/
+*.ckpt
+
+# Veri dosyaları (isteğe bağlı, büyükse aç)
+*.csv
+data/raw/
+
+# VS Code (isteğe bağlı - bazı takımlar settings.json'ı paylaşmak ister)
+.vscode/*
+!.vscode/settings.json
+
+# OS artıkları
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+wandb/
+runs/
