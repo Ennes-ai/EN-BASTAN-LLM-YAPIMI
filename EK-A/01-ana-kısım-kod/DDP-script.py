@@ -76,3 +76,96 @@ def ddf_setup(rank , world_size):
     """
     
     torch.cuda.device(rank) #! Hangi GPU da çalışacağını söyler
+    
+class ToyDataset(Dataset):
+    def __init__(self,X,y):
+        self.features = X
+        self.labels = y
+        
+        
+    def __getitem__(self, index):
+        one_x = self.features[index]
+        one_y = self.labels[index]
+        return one_x,one_y
+    
+    
+    def __len__(self):
+        return self.labels.shape[0]
+    
+    #!model sınıfımız
+class NeuralNetwork(torch.nn.Module):
+    def __init__(self, input_num , out_num):
+        super().__init__()
+        
+        
+        self.layers = torch.nn.Sequential(
+            
+            torch.nn.Linear(in_features= input_num , out_features= 30),
+            torch.nn.ReLU(),
+            
+            torch.nn.Linear(in_features= 30 ,out_features= 20),
+            torch.nn.ReLU(),
+            
+            torch.nn.Linear(in_features=20 , out_features= out_num)
+            
+        )
+        
+        
+    def forward(self,x):
+        logits = self.layers(x)
+        return logits
+
+#! data set hazırlamak için kullandığımız fonksiyon
+def prepare_dataset():
+    X_train = torch.tensor([
+        [-1.2, 3.1],
+        [-0.9, 2.9],
+        [-0.5, 2.6],
+        [2.3, -1.1],
+        [2.7, -1.5]
+    ])
+    y_train = torch.tensor([0, 0, 0, 1, 1])
+
+    X_test = torch.tensor([
+        [-0.8, 2.8],
+        [2.6, -1.6],
+    ])
+    y_test = torch.tensor([0, 1])
+    
+    
+    train_ds = ToyDataset(X= X_train ,y = y_test)
+    test_ds = ToyDataset(X= X_test , y = y_test)
+    
+    train_loader = DataLoader(
+        dataset= train_ds,
+        batch_size= 2,
+        shuffle= False, #* false yapıyoruz çünkü DistributedSampler var
+        pin_memory= True, #* İşlemci (CPU) belleği ile Ekran Kartı (GPU) belleği arasındaki veri aktarımını donanımsal olarak optimize eder.
+        drop_last= True,
+        sampler=DistributedSampler(train_ds) #! eğer cok GPU var ise veriyi bu GPUlar üzerinde paylaştırır
+    )
+    
+    test_loader = DataLoader(
+        dataset=test_ds,
+        batch_size=2,
+        shuffle=False,
+    )
+    
+    return train_loader , test_loader
+
+
+
+def main(rank, world_size, num_epochs):
+    
+    ddf_setup(rank= rank,
+              world_size= world_size
+              )
+    
+    train_loader , test_loader = prepare_dataset()
+    
+    model = NeuralNetwork(input_num= 2 , out_num= 2)
+    model.to(rank)
+    optimizer = torch.optim.SGD(params= model.parameters() , lr=0.5)
+    
+    model = DDP(model, device_ids=[rank])    
+        
