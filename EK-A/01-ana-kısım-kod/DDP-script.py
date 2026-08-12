@@ -44,7 +44,7 @@ def ddf_setup(rank , world_size):
     #! GPU'ları aynı makine üzerine alıyoruz , sürecin nerede çalıştığını anlatmak için
     os.environ["MASTER_ADDR"] = "localhost"
     #! Sürecin haberleşmeyi başşlatacağı herhangi boş bir port
-    os.environ["MASTER_PORT"] = "12345"
+    os.environ["MASTER_PORT"] = "29500"
     
     
     #* sisteme göre haberleşme motoru seçimi
@@ -75,7 +75,7 @@ def ddf_setup(rank , world_size):
     bant genişliğiyle NCCL üzerinden yapılır.
     """
     
-    torch.cuda.device(rank) #! Hangi GPU da çalışacağını söyler
+    torch.cuda.set_device(rank) #! Hangi GPU da çalışacağını söyler
     
 class ToyDataset(Dataset):
     def __init__(self,X,y):
@@ -133,7 +133,7 @@ def prepare_dataset():
     y_test = torch.tensor([0, 1])
     
     
-    train_ds = ToyDataset(X= X_train ,y = y_test)
+    train_ds = ToyDataset(X= X_train ,y = y_train)
     test_ds = ToyDataset(X= X_test , y = y_test)
     
     train_loader = DataLoader(
@@ -168,4 +168,105 @@ def main(rank, world_size, num_epochs):
     optimizer = torch.optim.SGD(params= model.parameters() , lr=0.5)
     
     model = DDP(model, device_ids=[rank])    
+    #! modelimiz artık DDP kutusunun içine girer DDP ise bizim modelimizi .module isimli bir değişkene saklar
+    """
+    1. DDP(model, ...) Ne Yapar? (Sarmalama / Wrapper)
+    Oluşturduğun ham modeli DDP() fonksiyonunun içine koyduğunda 
+    PyTorch şu iki kritik görevi üstlenir:
+
+    İlk Ağırlıkları Eşitleme (Broadcast): Eğitim başlamadan hemen önce 
+    rank 0 (ana GPU) üzerindeki ağırlıkları alır ve diğer tüm GPU'lara 
+    kopyalar. Böylece tüm GPU'lar eğitime birebir aynı ağırlıklarla başlar.
+
+    Otomatik Gradyan Senkronizasyonu (All-Reduce): Eğitim sırasında 
+    loss.backward() çağrıldığında, DDP arka planda otomatik kancalar (hooks) 
+    tetikler. Her GPU'nun hesapladığı gradyanları birbiriyle paylaşmasını ve 
+    ortalamasını almasını sağlar.
+    """
+    
+    
+    for epoch in range(num_epochs):
         
+        train_loader.sampler.set_epoch(epoch) #* modelin her epoch'da karıştırılmasını sağlar, eğer yapılmazsa tüm epochlarda birebir aynı
+        #* aynı sıra ile işlendiği için model overfittiing yapmaya başlar
+        
+        model.train()
+
+        for features,labels in train_loader:
+            
+            features, labels = features.to(rank), labels.to(rank)
+            
+            logits = model(features)
+            loss = F.cross_entropy(input= logits , target= labels)
+            
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+            
+            print(f"[GPU{rank}] Epoch: {epoch+1:03d}/{num_epochs:03d}"
+                  f" | Batchsize {labels.shape[0]:03d}"
+                  f" | Train/Val Loss: {loss:.2f}")
+        
+        model.eval()
+
+    try:
+        train_acc = compute_accuracy(model= model,
+                                     dataloader= train_loader,
+                                     device= rank)
+        print(f"[GPU{rank}] Eğitim doğruluğu {train_acc}")
+        test_acc = compute_accuracy(model= model,
+                                    dataloader=test_loader,
+                                    device= rank)
+        print(f"[GPU{rank}] Test doğruluğu {test_acc}")
+
+    except ZeroDivisionError as e:
+        raise ZeroDivisionError(
+        f"{e}\n\nBu betik 2 GPU için tasarlanmıştır. Şu şekilde çalıştırabilirsiniz:\n"
+        "CUDA_VISIBLE_DEVICES=0,1 python DDP-script.py\n"
+        f"Veya {torch.cuda.device_count()} GPU üzerinde çalıştırmak için 103 ile 107. satırlar arasındaki kodun yorum işaretlerini kaldırabilirsiniz."
+        )
+    destroy_process_group() #! temiz bir şekilde distributed moddan çıkmak için
+
+def compute_accuracy(model , dataloader, device):
+    model = model.eval()
+    correct = 0.0
+    total_examples = 0
+    
+    for index,(features , labels) in enumerate(dataloader):
+        
+        features, labels = features.to(device), labels.to(device)
+        
+        with torch.no_grad():
+            logits = model(features)
+            
+        predictions = torch.argmax(logits ,dim =1)
+        compare = labels == predictions
+        correct += torch.sum(compare)
+        total_examples += len(compare)
+    
+    return (correct / total_examples).item()
+
+
+
+if __name__ == "__main__":
+    #print("PyTorch versiyon:", torch.__version__)
+    #print("CUDA kullanabilirmi:", torch.cuda.is_available())
+    #print("kullanılabilir gpu sayısı:", torch.cuda.device_count())
+ 
+    # NOT: mp.spawn öncesinde sakın torch.cuda.is_available() 
+    # veya torch.cuda.device_count() ÇAĞIRMA! 
+    # Windows'ta CUDA context çakışmasına (exit code 3221225477) neden olur
+    
+    
+    torch.manual_seed(123)
+    
+    
+    
+    num_epochs = 3
+    world_size = 1
+    print("DDP epitimi başlıyorrr")
+    mp.spawn(main, args=(world_size, num_epochs), nprocs=world_size)
+    """
+    Bu tek satır, torch.multiprocessing modülünü kullanarak birden fazla GPU üzerinde çalışacak Python süreçlerini aynı anda başlatır.
+    """
+    
